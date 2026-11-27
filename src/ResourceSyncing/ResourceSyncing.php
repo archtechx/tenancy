@@ -56,7 +56,7 @@ trait ResourceSyncing
     public function triggerSyncEvent(): void
     {
         /** @var Syncable&Model $this */
-        event(new SyncedResourceSaved($this, $this instanceof SyncMaster ? null : tenant()));
+        event(new SyncedResourceSaved($this, $this->getSyncingEventTenant()));
     }
 
     public function triggerDeleteEvent(bool $forceDelete = false): void
@@ -66,7 +66,16 @@ trait ResourceSyncing
             event(new SyncMasterDeleted($this, $forceDelete));
         }
 
-        event(new SyncedResourceDeleted($this, $this instanceof SyncMaster ? null : tenant(), $forceDelete));
+        event(new SyncedResourceDeleted($this, $this->getSyncingEventTenant(), $forceDelete));
+    }
+
+    /**
+     * Listeners treat syncing events without a tenant as changes of central resources,
+     * so central resources don't pass the tenant, even in tenant context.
+     */
+    protected function getSyncingEventTenant(): TenantWithDatabase|null
+    {
+        return $this instanceof SyncMaster ? null : tenant();
     }
 
     public function triggerRestoreEvent(): void

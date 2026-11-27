@@ -44,7 +44,7 @@ class UpdateOrCreateSyncedResource extends QueueableListener
     {
         $syncedAttributes = $event->model->only($event->model->getSyncedAttributeNames());
 
-        // We update the central record only if the event comes from tenant context.
+        // We update the central record only if a tenant resource was saved.
         if ($event->tenant) {
             $tenants = $this->updateResourceInCentralDatabaseAndGetTenants($event, $syncedAttributes);
         } else {
