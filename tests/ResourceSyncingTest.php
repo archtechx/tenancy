@@ -279,6 +279,9 @@ test('attaching central resources to tenants or vice versa works in tenant conte
 
         expect(TenantUser::all())->toHaveCount(2);
     });
+
+    // Creating the central users in tenant context didn't create extra mappings
+    expect(DB::table('tenant_users')->where('tenant_id', $tenant->getTenantKey())->count())->toBe(2);
 });
 
 test('updating pivot column does not re-create the synced tenant resource', function () {
