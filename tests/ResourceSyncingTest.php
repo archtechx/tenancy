@@ -654,7 +654,8 @@ test('synced columns are updated in other tenant dbs where the resource exists',
     expect($centralUser->name)->toBe('John 1'); // Synced
     expect($centralUser->role)->toBe('commenter'); // Unsynced
 
-    // This works when the change comes from the central DB – all tenant resources get updated
+    // Updating the central resource updates all tenant resources, even in tenant context
+    // (the current tenant's resource gets updated too)
     $tenant1->run(function () use ($centralUser) {
         $centralUser->update(['name' => 'John 0']);
     });
