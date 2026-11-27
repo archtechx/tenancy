@@ -463,6 +463,16 @@ return [
         'include_in_queries' => true,
 
         /**
+         * If enabled, identification middleware won't identify pending tenants, regardless of
+         * include_in_queries. Instead, tenant resolvers throw TenantIsPendingException, which extends
+         * TenantCouldNotBeIdentifiedException, so $onFail handles it like any other failed identification.
+         *
+         * This only affects identification. It doesn't affect tenancy()->find(),
+         * initializing tenancy manually, or initializing tenancy in queued jobs.
+         */
+        'exclude_from_identification' => true,
+
+        /**
          * Defines how many pending tenants you want to have ready in the pending tenant pool.
          * This depends on the volume of tenants you're creating.
          */
@@ -484,6 +494,6 @@ return [
      */
     'seeder_parameters' => [
         '--class' => 'Database\Seeders\DatabaseSeeder', // root seeder class
-        // '--force' => true,
+        // '--force' => true, // This needs to be true to seed tenant databases in production
     ],
 ];
