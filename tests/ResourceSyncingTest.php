@@ -953,7 +953,11 @@ test('deleting central resource in tenant context deletes all of its mappings', 
 
     expect(DB::table('tenant_users')->where('global_user_id', 'acme')->count())->toBe(2);
 
+    tenancy()->initialize($tenant1);
+
     $centralUser->delete();
+
+    tenancy()->end();
 
     // All the mappings are deleted
     expect(DB::table('tenant_users')->where('global_user_id', 'acme')->count())->toBe(0);
