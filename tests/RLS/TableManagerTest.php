@@ -759,6 +759,60 @@ test('table manager ignores recursive relationship if the foreign key responsibl
         ->not()->toContain('recursive_posts');
 });
 
+test('table manager ignores columns of tables with the same name in other schemas', function () {
+    DB::statement('DROP SCHEMA IF EXISTS app CASCADE');
+    DB::statement('CREATE SCHEMA app');
+
+    config(['database.connections.central.search_path' => 'app']);
+    DB::purge('central');
+
+    try {
+        Schema::create('tenants', fn (Blueprint $table) => $table->string('id')->primary());
+
+        Schema::create('teams', function (Blueprint $table) {
+            $table->id();
+            $table->string('tenant_id');
+            $table->foreign('tenant_id')->references('id')->on('tenants');
+        });
+
+        // Previously, column nullability was looked up by table and column name in all schemas,
+        // so the non-nullable public.authors.tenant_id column was used instead of this one.
+        Schema::create('authors', function (Blueprint $table) {
+            $table->id();
+            $table->string('tenant_id')->nullable();
+            $table->foreign('tenant_id')->references('id')->on('tenants');
+            $table->foreignId('team_id')->constrained();
+        });
+
+        // authors.tenant_id is nullable, so the longer non-nullable path through teams is preferred
+        expect(app(TableRLSManager::class)->shortestPaths()['authors'][0]['localColumn'])->toBe('team_id');
+    } finally {
+        DB::statement('DROP SCHEMA app CASCADE');
+    }
+});
+
+test('table manager considers not null constraints of domains', function (bool $useCommentConstraint) {
+    DB::statement('DROP DOMAIN IF EXISTS author_ref CASCADE');
+    DB::statement('CREATE DOMAIN author_ref AS bigint NOT NULL');
+
+    try {
+        // author_id isn't nullable because of its domain, even though the column itself
+        // doesn't have a NOT NULL constraint (which is what getColumns() looks at)
+        DB::statement('CREATE TABLE ratings (id bigserial PRIMARY KEY, tenant_id varchar REFERENCES tenants(id), author_id author_ref)');
+
+        if ($useCommentConstraint) {
+            DB::statement("COMMENT ON COLUMN ratings.author_id IS 'rls authors.id'");
+        } else {
+            DB::statement('ALTER TABLE ratings ADD FOREIGN KEY (author_id) REFERENCES authors(id)');
+        }
+
+        // ratings.tenant_id is nullable, so the longer non-nullable path through authors is preferred
+        expect(app(TableRLSManager::class)->shortestPaths()['ratings'][0]['localColumn'])->toBe('author_id');
+    } finally {
+        DB::statement('DROP DOMAIN author_ref CASCADE');
+    }
+})->with(['comment constraint' => true, 'foreign key constraint' => false]);
+
 test('table manager can generate paths leading through comment constraint columns', function() {
     // Drop extra tables created in beforeEach
     Schema::dropIfExists('reactions');
