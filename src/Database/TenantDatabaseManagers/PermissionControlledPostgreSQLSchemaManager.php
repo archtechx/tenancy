@@ -35,22 +35,7 @@ class PermissionControlledPostgreSQLSchemaManager extends PostgreSQLSchemaManage
 
         // Grant permissions to any existing tables. This is used with RLS
         foreach ($tables as $table) {
-            $tableName = $table->table_name;
-
-            /** @var string $primaryKey */
-            $primaryKey = $this->connection()->selectOne(<<<'SQL'
-                SELECT column_name
-                FROM information_schema.key_column_usage
-                WHERE table_name = ?
-                AND constraint_name LIKE '%_pkey'
-            SQL, [$tableName])->column_name;
-
-            // Grant all permissions for all existing tables
-            $this->connection()->statement("GRANT ALL ON \"{$schema}\".\"{$tableName}\" TO \"{$username}\"");
-
-            // Grant permission to reference the primary key for the table
-            // The previous query doesn't grant the references privilege, so it has to be granted here
-            $this->connection()->statement("GRANT REFERENCES (\"{$primaryKey}\") ON \"{$schema}\".\"{$tableName}\" TO \"{$username}\"");
+            $this->connection()->statement("GRANT ALL ON \"{$schema}\".\"{$table->table_name}\" TO \"{$username}\"");
         }
 
         return true;

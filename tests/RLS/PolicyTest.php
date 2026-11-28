@@ -115,6 +115,22 @@ test('rls command doesnt fail when a view is in the database', function (string 
     TraitRLSManager::class,
 ])->throwsNoExceptions();
 
+test('rls command doesnt fail when a table has no primary key', function () {
+    // Previously, the command looked up the primary key column of each table
+    // to grant the RLS user the REFERENCES privilege on it, which failed here
+    Schema::create('foo', fn (Blueprint $table) => $table->string('value'));
+
+    pest()->artisan('tenants:rls')->assertSuccessful();
+
+    $hasPrivilege = fn (string $table, string $privilege) => DB::selectOne(
+        'SELECT has_table_privilege(?, ?, ?) AS granted',
+        [config('tenancy.rls.user.username'), $table, $privilege],
+    )->granted;
+
+    expect($hasPrivilege('foo', 'SELECT'))->toBeTrue();
+    expect($hasPrivilege('authors', 'REFERENCES'))->toBeTrue();
+});
+
 test('postgres user gets created using the rls command', function(string $manager) {
     config(['tenancy.rls.manager' => $manager]);
 
