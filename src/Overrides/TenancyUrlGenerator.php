@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Stancl\Tenancy\Overrides;
 
 use BackedEnum;
+use Illuminate\Routing\Route;
 use Illuminate\Routing\UrlGenerator;
 use Illuminate\Support\Arr;
 use InvalidArgumentException;
 use Stancl\Tenancy\Resolvers\PathTenantResolver;
 use Stancl\Tenancy\Resolvers\RequestDataTenantResolver;
+use Symfony\Component\Routing\Exception\RouteNotFoundException;
 
 /**
  * This class is used in place of the default UrlGenerator when UrlGeneratorBootstrapper is enabled.
@@ -57,6 +59,9 @@ class TenancyUrlGenerator extends UrlGenerator
      * This is useful when using e.g. path identification with third-party packages
      * where you don't have control over all route() calls or don't want to change
      * too many files. Often this will be when using route cloning.
+     *
+     * Routes without a prefixed equivalent are treated as central routes,
+     * so their name doesn't get prefixed and the tenant parameter isn't added.
      */
     public static bool $prefixRouteNames = false;
 
@@ -72,6 +77,9 @@ class TenancyUrlGenerator extends UrlGenerator
 
     /**
      * Route name overrides.
+     *
+     * Overrides take precedence over $prefixRouteNames. If the overriding route
+     * doesn't exist, a RouteNotFoundException is thrown.
      *
      * Note: This behavior can be bypassed using $bypassParameter just like
      * $prefixRouteNames and $passTenantParameterToRoutes.
@@ -107,47 +115,42 @@ class TenancyUrlGenerator extends UrlGenerator
     public static bool $passQueryParameter = true;
 
     /**
-     * Override the route() method to prefix the route name before $this->routes->getByName($name) is called
-     * in the parent route() call.
+     * Override the route() method to generate the URL for the route with the overridden
+     * or prefixed name instead of the passed one.
      *
-     * This is necessary because $this->routes->getByName($name) is called to retrieve the route
-     * before passing it to toRoute(). If only the prefixed route (e.g. 'tenant.foo') is registered
-     * and the original ('foo') isn't, route() would throw a RouteNotFoundException.
-     * So route() has to be overridden to prefix the passed route name, even though toRoute() is overridden already.
-     *
-     * Only the name is taken from prepareRouteInputs() here — parameter handling
-     * (adding tenant parameter, removing bypass parameter) is delegated to toRoute().
+     * The route is passed to parent::toRoute() since its parameters
+     * are already resolved, and the toRoute() override would resolve them again.
      *
      * Affects temporarySignedRoute() and signedRoute() as well since they call route() under the hood.
      */
     public function route($name, $parameters = [], $absolute = true)
     {
-        if ($name instanceof BackedEnum && ! is_string($name = $name->value)) {
-            throw new InvalidArgumentException('Attribute [name] expects a string backed enum.');
+        if ($name instanceof BackedEnum) {
+            $name = $name->value;
+
+            if (! is_string($name)) {
+                throw new InvalidArgumentException('Attribute [name] expects a string backed enum.');
+            }
         }
 
-        [$name] = $this->prepareRouteInputs(Arr::wrap($parameters), $name); // @phpstan-ignore argument.type
+        [$replacement, $parameters] = $this->resolveRouteInputs(Arr::wrap($parameters), $name);
 
-        return parent::route($name, $parameters, $absolute);
+        $route = $replacement ?? $this->routes->getByName($name);
+
+        return $route
+            ? parent::toRoute($route, $parameters, $absolute)
+            : parent::route($name, $parameters, $absolute);
     }
 
     /**
-     * Override the toRoute() to prefix the route name
-     * and add the tenant parameter when in tenant context.
-     *
-     * Also affects route(). Even though route() is overridden separately, it delegates parameter handling to toRoute().
+     * Override the toRoute() method to swap the passed route for the one with the overridden
+     * or prefixed name, and to add the tenant parameter when in tenant context.
      */
     public function toRoute($route, $parameters, $absolute)
     {
-        $name = $route->getName();
+        [$replacement, $parameters] = $this->resolveRouteInputs(Arr::wrap($parameters), $route->getName());
 
-        [$prefixedName, $parameters] = $this->prepareRouteInputs(Arr::wrap($parameters), $name);
-
-        if ($name && $prefixedName !== $name && $tenantRoute = $this->routes->getByName($prefixedName)) {
-            $route = $tenantRoute;
-        }
-
-        return parent::toRoute($route, $parameters, $absolute);
+        return parent::toRoute($replacement ?? $route, $parameters, $absolute);
     }
 
     /**
@@ -163,26 +166,45 @@ class TenancyUrlGenerator extends UrlGenerator
     }
 
     /**
-     * Takes an array of parameters and a route name to return the prefixed route name
+     * Takes an array of parameters and a route name to return the route that should be used
+     * instead of the one with the passed name (null if the original route should be used),
      * and the route parameters with the tenant parameter added.
      *
+     * The replacement route is the one with the overridden name, or the one with the prefixed
+     * name if it exists. If the prefixed route doesn't exist, the route is a central route,
+     * so the tenant parameter isn't added.
+     *
      * To skip these modifications, pass the bypass parameter in route parameters.
-     * Before returning the modified route inputs, the bypass parameter is removed from the parameters.
+     * Before returning the route inputs, the bypass parameter is removed from the parameters.
+     *
+     * @return array{Route|null, array}
      */
-    protected function prepareRouteInputs(array $parameters, string|null $name): array
+    protected function resolveRouteInputs(array $parameters, string|null $name): array
     {
-        if (! $this->routeBehaviorModificationBypassed($parameters)) {
-            if (! is_null($name)) {
-                $name = $this->routeNameOverride($name) ?? $this->prefixRouteName($name);
-            }
+        $bypassed = $this->routeBehaviorModificationBypassed($parameters);
 
-            $parameters = $this->addTenantParameter($parameters);
-        }
-
-        // Remove bypass parameter from the route parameters
         unset($parameters[static::$bypassParameter]);
 
-        return [$name, $parameters];
+        if ($bypassed) {
+            return [null, $parameters];
+        }
+
+        $replacement = null;
+
+        if (! is_null($name)) {
+            if (! is_null($override = $this->routeNameOverride($name))) {
+                $replacement = $this->routes->getByName($override)
+                    ?? throw new RouteNotFoundException("Route [{$override}] not defined.");
+            } elseif (($prefixedName = $this->prefixRouteName($name)) !== $name) {
+                $replacement = $this->routes->getByName($prefixedName);
+
+                if (is_null($replacement)) {
+                    return [null, $parameters];
+                }
+            }
+        }
+
+        return [$replacement, $this->addTenantParameter($parameters)];
     }
 
     /**
@@ -193,7 +215,7 @@ class TenancyUrlGenerator extends UrlGenerator
         $tenantPrefix = PathTenantResolver::tenantRouteNamePrefix();
 
         if (static::$prefixRouteNames && ! str($name)->startsWith($tenantPrefix)) {
-            $name = str($name)->after($tenantPrefix)->prepend($tenantPrefix)->toString();
+            $name = $tenantPrefix . $name;
         }
 
         return $name;
