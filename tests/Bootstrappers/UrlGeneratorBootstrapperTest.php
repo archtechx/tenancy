@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Database\Schema\Blueprint;
+use Stancl\Tenancy\Actions\CloneRoutesAsTenant;
 use Illuminate\Routing\UrlGenerator;
 use Illuminate\Support\Facades\URL;
 use Stancl\Tenancy\Tests\Etc\Tenant;
@@ -19,6 +20,7 @@ use Stancl\Tenancy\Bootstrappers\UrlGeneratorBootstrapper;
 use Stancl\Tenancy\Exceptions\TenantCouldNotBeIdentifiedByRequestDataException;
 use Stancl\Tenancy\Middleware\InitializeTenancyByRequestData;
 use Stancl\Tenancy\Resolvers\RequestDataTenantResolver;
+use Symfony\Component\Routing\Exception\RouteNotFoundException;
 use function Stancl\Tenancy\Tests\pest;
 
 beforeEach(function () {
@@ -445,3 +447,86 @@ test('toRoute modifies parameters even when the route has no name', function () 
         ->not()->toContain('tenant=')
         ->not()->toContain('central=');
 });
+
+dataset('url generation methods', [
+    'route()' => [fn (string $name) => route($name)],
+    'toRoute()' => [fn (string $name) => url()->toRoute(Route::getRoutes()->getByName($name), [], true)],
+]);
+
+test('central routes are used as-is when the tenant route does not exist', function (Closure $generateUrl) {
+    config(['tenancy.bootstrappers' => [UrlGeneratorBootstrapper::class]]);
+
+    Route::get('/foo', fn () => 'foo')->name('foo');
+
+    TenancyUrlGenerator::$prefixRouteNames = true;
+    TenancyUrlGenerator::$passTenantParameterToRoutes = true;
+
+    tenancy()->initialize(Tenant::create());
+
+    expect($generateUrl('foo'))->toBe('http://localhost/foo');
+})->with('url generation methods');
+
+test('route name overrides take precedence over prefixing', function (Closure $generateUrl) {
+    config(['tenancy.bootstrappers' => [UrlGeneratorBootstrapper::class]]);
+
+    Route::get('/foo', fn () => 'foo')->name('foo');
+    Route::get('/bar', fn () => 'bar')->name('bar');
+    Route::get('/tenant/bar', fn () => 'tenant bar')->name('tenant.bar');
+
+    TenancyUrlGenerator::$prefixRouteNames = true;
+    TenancyUrlGenerator::$overrides = ['foo' => 'bar'];
+
+    tenancy()->initialize(Tenant::create());
+
+    expect($generateUrl('foo'))->toBe('http://localhost/bar');
+})->with('url generation methods');
+
+test('route name overrides throw an exception when the overridden route does not exist', function (Closure $generateUrl) {
+    config(['tenancy.bootstrappers' => [UrlGeneratorBootstrapper::class]]);
+
+    Route::get('/foo', fn () => 'foo')->name('foo');
+
+    TenancyUrlGenerator::$overrides = ['foo' => 'bar'];
+
+    tenancy()->initialize(Tenant::create());
+
+    expect(fn () => $generateUrl('foo'))->toThrow(RouteNotFoundException::class, 'Route [bar] not defined.');
+})->with('url generation methods');
+
+test('route names containing the tenant route name prefix get prefixed as a whole', function (Closure $generateUrl) {
+    config(['tenancy.bootstrappers' => [UrlGeneratorBootstrapper::class]]);
+
+    Route::get('/account/tenant', fn () => 'tenant settings')->middleware('clone')->name('account.tenant.edit');
+
+    app(CloneRoutesAsTenant::class)->handle();
+
+    expect(Route::has('tenant.account.tenant.edit'))->toBeTrue();
+
+    TenancyUrlGenerator::$prefixRouteNames = true;
+    TenancyUrlGenerator::$passTenantParameterToRoutes = true;
+
+    tenancy()->initialize($tenant = Tenant::create());
+
+    expect($generateUrl('account.tenant.edit'))
+        ->toBe(route('tenant.account.tenant.edit', ['tenant' => $tenant->getTenantKey()]))
+        ->toBe("http://localhost/{$tenant->getTenantKey()}/account/tenant");
+})->with('url generation methods');
+
+// todo do we want to also add a $skip property or something similar?
+test('overrides can be used to bypass prefixing on some route', function (Closure $generateUrl) {
+    config(['tenancy.bootstrappers' => [UrlGeneratorBootstrapper::class]]);
+
+    Route::get('/foo', fn () => 'foo')->name('foo');
+    Route::get('/tenant/foo', fn () => 'tenant foo')->name('tenant.foo');
+
+    TenancyUrlGenerator::$prefixRouteNames = true;
+
+    tenancy()->initialize(Tenant::create());
+
+    expect($generateUrl('foo'))->toBe('http://localhost/tenant/foo');
+
+    // An override is definitive and final.
+    TenancyUrlGenerator::$overrides = ['foo' => 'foo'];
+
+    expect($generateUrl('foo'))->toBe('http://localhost/foo');
+})->with('url generation methods');
