@@ -33,10 +33,6 @@ beforeEach(function () {
     TenantAssetController::$headers = [];
     TenantAssetController::$publicDisk = null;
 
-    /** @var CloneRoutesAsTenant $cloneAction */
-    $cloneAction = app(CloneRoutesAsTenant::class);
-    $cloneAction->handle(Route::getRoutes()->getByName('stancl.tenancy.asset'));
-
     Event::listen(TenancyInitialized::class, BootstrapTenancy::class);
     Event::listen(TenancyEnded::class, RevertToCentralContext::class);
 });
