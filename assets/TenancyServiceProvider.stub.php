@@ -172,7 +172,8 @@ class TenancyServiceProvider extends ServiceProvider
         //
         //     if (str_contains($tenantDomain, '.')) {
         //         // Domain identification
-        //         return $scheme . '://' . $tenantDomain . '/';
+        //         $port = parse_url($originalRootUrl, PHP_URL_PORT);
+        //         return $scheme . '://' . $tenantDomain . ($port ? ':' . $port : '') . '/';
         //     } else {
         //         // Subdomain identification
         //         $originalDomain = str($originalRootUrl)->after($scheme . '://')->before('/');
