@@ -79,6 +79,57 @@ test('the underlying resolver is not touched when using the cached resolver', fu
     'tenant model column is name (custom)' => true,
 ]);
 
+test('tenants are only put in the cache when caching is enabled', function (string $resolver, bool $configureTenantModelColumn) {
+    $tenant = Tenant::create([$tenantModelColumn = tenantModelColumn($configureTenantModelColumn) => 'acme']);
+
+    $tenant->createDomain($tenant->{$tenantModelColumn});
+
+    // PathTenantResolver removes the tenant parameter from the route after resolving,
+    // so the resolver argument has to be retrieved again before each resolve() call
+    $cacheKey = app($resolver)->formatCacheKey(getResolverArgument($resolver, $tenant, $tenantModelColumn));
+
+    config(['tenancy.identification.resolvers.' . $resolver . '.cache' => false]);
+
+    expect($tenant->is(app($resolver)->resolve(getResolverArgument($resolver, $tenant, $tenantModelColumn))))->toBeTrue();
+    expect($tenant->is(app($resolver)->resolve(getResolverArgument($resolver, $tenant, $tenantModelColumn))))->toBeTrue();
+    expect(cache()->has($cacheKey))->toBeFalse();
+
+    config(['tenancy.identification.resolvers.' . $resolver . '.cache' => true]);
+
+    expect($tenant->is(app($resolver)->resolve(getResolverArgument($resolver, $tenant, $tenantModelColumn))))->toBeTrue();
+    expect($tenant->is(cache()->get($cacheKey)))->toBeTrue();
+})->with([
+    DomainTenantResolver::class,
+    PathTenantResolver::class,
+    RequestDataTenantResolver::class,
+])->with([
+    'tenant model column is id (default)' => false,
+    'tenant model column is name (custom)' => true,
+]);
+
+test('cached resolvers respect the cache_store and cache_ttl config', function () {
+    $tenant = Tenant::create(['id' => 'acme']);
+    $tenant->createDomain('acme');
+
+    $cacheKey = app(DomainTenantResolver::class)->formatCacheKey('acme');
+
+    config([
+        'tenancy.identification.resolvers.' . DomainTenantResolver::class . '.cache' => true,
+        'tenancy.identification.resolvers.' . DomainTenantResolver::class . '.cache_store' => 'file',
+        'tenancy.identification.resolvers.' . DomainTenantResolver::class . '.cache_ttl' => 60,
+    ]);
+
+    expect($tenant->is(app(DomainTenantResolver::class)->resolve('acme')))->toBeTrue();
+    expect($tenant->is(cache()->store('file')->get($cacheKey)))->toBeTrue();
+    expect(cache()->has($cacheKey))->toBeFalse(); // The default store (redis) isn't used
+
+    $this->travel(59)->seconds();
+    expect(cache()->store('file')->has($cacheKey))->toBeTrue();
+
+    $this->travel(2)->seconds();
+    expect(cache()->store('file')->has($cacheKey))->toBeFalse();
+});
+
 test('cache is invalidated when the tenant is updated', function (string $resolver, bool $configureTenantModelColumn) {
     $tenant = Tenant::create([$tenantModelColumn = tenantModelColumn($configureTenantModelColumn) => 'acme']);
 
