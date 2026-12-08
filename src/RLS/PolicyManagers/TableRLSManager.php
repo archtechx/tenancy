@@ -199,14 +199,8 @@ class TableRLSManager implements RLSPolicyManager
 
         $localColumn = $constraint['columns'][0];
 
-        $comment = collect($this->database->getSchemaBuilder()->getColumns($table))
-                ->filter(fn ($column) => $column['name'] === $localColumn)
-                ->first()['comment'] ?? null;
-
-        $columnIsNullable = $this->database->selectOne(
-            'SELECT is_nullable FROM information_schema.columns WHERE table_name = ? AND column_name = ?',
-            [$table, $localColumn]
-        )->is_nullable === 'YES';
+        $column = collect($this->database->getSchemaBuilder()->getColumns($table))
+            ->sole('name', '===', $localColumn);
 
         assert(count($constraint['foreign_columns']) === 1);
 
@@ -214,9 +208,21 @@ class TableRLSManager implements RLSPolicyManager
             localColumn: $localColumn,
             foreignTable: $constraint['foreign_table'],
             foreignColumn: $constraint['foreign_columns'][0],
-            comment: $comment,
-            nullable: $columnIsNullable
+            comment: $column['comment'],
+            nullable: $this->columnIsNullable($table, $localColumn)
         );
+    }
+
+    /**
+     * Unlike the 'nullable' key returned by the schema builder's getColumns(),
+     * information_schema also considers NOT NULL constraints of domains.
+     */
+    protected function columnIsNullable(string $table, string $column): bool
+    {
+        return $this->database->selectOne(<<<'SQL'
+            SELECT is_nullable FROM information_schema.columns
+            WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?
+        SQL, [$table, $column])->is_nullable === 'YES';
     }
 
     /** Single source of truth for our constraint format. */
@@ -501,7 +507,7 @@ class TableRLSManager implements RLSPolicyManager
             foreignTable: $foreignTable,
             foreignColumn: $foreignColumn,
             comment: $commentConstraint['comment'],
-            nullable: $commentConstraint['nullable']
+            nullable: $this->columnIsNullable($tableName, $columnName)
         );
     }
 
