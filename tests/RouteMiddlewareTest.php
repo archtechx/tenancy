@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Routing\Controllers\HasMiddleware;
+use Stancl\Tenancy\Enums\RouteMode;
 use Stancl\Tenancy\Middleware\InitializeTenancyByPath;
 use Stancl\Tenancy\Middleware\InitializeTenancyByDomain;
 use Stancl\Tenancy\Middleware\InitializeTenancyBySubdomain;
@@ -81,6 +83,18 @@ test('getRouteMiddleware properly unpacks all mw groups on a route', function() 
     );
 });
 
+test('closure middleware runs without interfering with route mode detection', function () {
+    config(['tenancy.default_route_mode' => RouteMode::TENANT]);
+
+    $route = Route::get('/closure-middleware', [ClosureMiddlewareController::class, 'index']);
+
+    $this->withoutExceptionHandling();
+    $this->get('/closure-middleware')->assertNoContent()->assertHeader('X-Closure-Middleware', 'ran');
+
+    expect(tenancy()->getRouteMiddleware($route))->toBe(['central']);
+    expect(tenancy()->getRouteMode($route))->toBe(RouteMode::CENTRAL);
+});
+
 test('domain identification middleware is configurable', function() {
     $route = Route::get('/welcome-route', fn () => 'welcome')->middleware([InitializeTenancyByDomain::class]);
 
@@ -97,3 +111,19 @@ test('domain identification middleware is configurable', function() {
 
     expect(tenancy()->routeHasMiddleware($route, config('tenancy.identification.domain_identification_middleware')))->toBeTrue();
 });
+
+class ClosureMiddlewareController implements HasMiddleware
+{
+    public static function middleware(): array
+    {
+        return [
+            'central',
+            fn ($request, $next) => $next($request)->header('X-Closure-Middleware', 'ran'),
+        ];
+    }
+
+    public function index()
+    {
+        return response()->noContent();
+    }
+}
