@@ -475,3 +475,22 @@ test('cloneRoutes can be used to clone multiple routes', function () {
     expect(collect(RouteFacade::getRoutes()->get())->map->getName())->toContain('tenant.bar');
     expect(collect(RouteFacade::getRoutes()->get())->map->getName())->not()->toContain('tenant.baz');
 });
+
+test('replaceMiddleware can be used to replace middleware on the cloned route', function () {
+    RouteFacade::get('/foo', fn () => true)->name('foo')->middleware(['clone', 'auth:admin', 'throttle:60,1']);
+
+    CloneRoutesAsTenant::make()
+        ->replaceMiddleware([
+            'auth:admin' => 'auth:tenant',
+            'clone' => 'should-not-be-added',
+        ])
+        ->handle();
+
+    // Context flags and cloning middleware are removed rather than replaced
+    expect(RouteFacade::getRoutes()->getByName('tenant.foo')->middleware())
+        ->toEqualCanonicalizing(['auth:tenant', 'throttle:60,1', 'tenant']);
+
+    // The original route is unaffected
+    expect(RouteFacade::getRoutes()->getByName('foo')->middleware())
+        ->toBe(['clone', 'auth:admin', 'throttle:60,1']);
+});

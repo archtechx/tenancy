@@ -45,6 +45,10 @@ use Stancl\Tenancy\Resolvers\PathTenantResolver;
  * from the new route (so by default, 'clone' will be omitted from the new route's MW).
  * Middleware groups are preserved as-is, even if they contain cloning middleware.
  *
+ * The rest of the route's middleware is copied as-is, unless replaceMiddleware() is used to swap some top-level middleware
+ * for different middleware on the cloned route. For example, replaceMiddleware(['auth:admin' => 'auth:tenant']) makes
+ * the cloned route use the tenant guard while the original route keeps using the admin guard.
+ *
  * Routes that already contain the tenant parameter or have names with the tenant prefix
  * will not be cloned.
  *
@@ -108,6 +112,9 @@ class CloneRoutesAsTenant
 
     /** @var list<string> */
     protected array $addTenantMiddleware = ['tenant'];
+
+    /** @var array<string, string> */
+    protected array $replaceMiddleware = [];
 
     public function __construct(
         protected Router $router,
@@ -180,6 +187,21 @@ class CloneRoutesAsTenant
     public function addTenantMiddleware(array $middleware): static
     {
         $this->addTenantMiddleware = $middleware;
+
+        return $this;
+    }
+
+    /**
+     * Middleware that should be replaced with different middleware on the cloned route.
+     *
+     * Useful e.g. for using a different auth guard on the cloned route: ['auth:admin' => 'auth:tenant'].
+     * Only the route's own middleware is replaced, not middleware inside middleware groups.
+     *
+     * @param array<string, string> $middleware Original middleware => replacement
+     */
+    public function replaceMiddleware(array $middleware): static
+    {
+        $this->replaceMiddleware = $middleware;
 
         return $this;
     }
@@ -321,13 +343,18 @@ class CloneRoutesAsTenant
         return $newRoute;
     }
 
-    /** Removes top-level cloneRoutesWithMiddleware and context flags, adds 'tenant' middleware. */
+    /**
+     * Removes top-level cloneRoutesWithMiddleware and context flags, applies
+     * replaceMiddleware, and adds the tenant middleware.
+     */
     protected function processMiddlewareForCloning(array $middleware): array
     {
         $processedMiddleware = array_filter(
             $middleware,
             fn ($mw) => ! in_array($mw, $this->cloneRoutesWithMiddleware) && ! in_array($mw, ['central', 'tenant', 'universal'])
         );
+
+        $processedMiddleware = array_map(fn ($mw) => $this->replaceMiddleware[$mw] ?? $mw, $processedMiddleware);
 
         return array_unique(array_merge($processedMiddleware, $this->addTenantMiddleware));
     }
