@@ -172,7 +172,8 @@ class TenancyServiceProvider extends ServiceProvider
         //
         //     if (str_contains($tenantDomain, '.')) {
         //         // Domain identification
-        //         return $scheme . '://' . $tenantDomain . '/';
+        //         $port = parse_url($originalRootUrl, PHP_URL_PORT);
+        //         return $scheme . '://' . $tenantDomain . ($port ? ':' . $port : '') . '/';
         //     } else {
         //         // Subdomain identification
         //         $originalDomain = str($originalRootUrl)->after($scheme . '://')->before('/');
@@ -201,7 +202,7 @@ class TenancyServiceProvider extends ServiceProvider
         //     }
         // };
 
-        // // To make Livewire v3 work with Tenancy, make the update route universal.
+        // // To make Livewire work with Tenancy, make the update route universal.
         // Livewire::setUpdateRoute(function ($handle) {
         //     return Route::post('/livewire/update', $handle)->middleware(['web', 'universal', \Stancl\Tenancy\Tenancy::defaultMiddleware()]);
         // });
