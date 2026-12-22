@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Stancl\Tenancy\Concerns;
 
-use Closure;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
@@ -78,10 +77,9 @@ trait DealsWithRouteContexts
     }
 
     /**
-     * Get middleware of the passed route (without controller middleware and middleware from the global stack).
+     * Get middleware names from the route and its HasMiddleware controller, excluding global middleware.
      *
-     * First, get the surface-level route middleware (`$route->middleware()`).
-     * The surface-level middleware could contain middleware groups,
+     * The route and controller middleware could contain middleware groups,
      * and to accurately get all the specific middleware, we need to unpack them.
      * The unpacked middleware groups could also have middleware groups inside them,
      * so we further unpack these, three times.
@@ -108,7 +106,7 @@ trait DealsWithRouteContexts
             $innerMiddleware = [];
 
             foreach ($middleware as $inner) {
-                if (! $inner instanceof Closure && isset($middlewareGroups[$inner])) {
+                if (is_string($inner) && isset($middlewareGroups[$inner])) {
                     $innerMiddleware = array_merge($innerMiddleware, Arr::wrap($middlewareGroups[$inner]));
                 }
             }
@@ -116,12 +114,14 @@ trait DealsWithRouteContexts
             return $innerMiddleware;
         };
 
-        return array_unique(array_merge(
+        $middleware = array_merge(
             $routeMiddleware,
             $firstLevelUnpackedGroupMiddleware = $unpackGroupMiddleware($routeMiddleware),
             $secondLevelUnpackedGroupMiddleware = $unpackGroupMiddleware($firstLevelUnpackedGroupMiddleware),
             $unpackGroupMiddleware($secondLevelUnpackedGroupMiddleware)
-        ));
+        );
+
+        return array_unique(array_filter($middleware, 'is_string'));
     }
 
     /**
